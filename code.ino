@@ -1,5 +1,5 @@
 #define CUSTOM_SETTINGS
-#define INCLUDE_GAMEPAD_MODULE // WAJIB ADA untuk modul Gamepad
+#define INCLUDE_GAMEPAD_MODULE 
 #include <DabbleESP32.h>
 #include <ESP32Servo.h>
 #include <WiFi.h>
@@ -10,11 +10,9 @@
 #include "freertos/semphr.h"
 #include "freertos/timers.h"
 
-// ==========================================
-// 1. KONFIGURASI WIFI (UPDATED) & MQTT
-// ==========================================
-const char* ssid = "iPhone";             // <--- SUDAH DIGANTI
-const char* password = "11111111";       // <--- SUDAH DIGANTI
+
+const char* ssid = "iPhone";             
+const char* password = "11111111";       
 const char* mqtt_server = "broker.hivemq.com"; 
 const int mqtt_port = 1883;
 
@@ -25,9 +23,7 @@ const char* topic_angle = "ui/iotfinpro/telemetry/steering";
 const char* topic_cmd_speed = "ui/iotfinpro/control/speed";
 const char* topic_cmd_steer = "ui/iotfinpro/control/steer";
 
-// ==========================================
-// 2. PIN HARDWARE (Sesuai Rangkaian)
-// ==========================================
+
 #define IN1 25
 #define IN2 26
 #define SERVO_PIN 15
@@ -35,17 +31,15 @@ const char* topic_cmd_steer = "ui/iotfinpro/control/steer";
 #define ECHO_PIN 18
 #define BATTERY_PIN 34  
 
-// ==========================================
-// 3. OBJEK & STRUKTUR DATA
-// ==========================================
+
 WiFiClient espClient;
 PubSubClient client(espClient);
 Servo steeringServo;
 
 // Paket Data Kontrol Internal
 struct CarState {
-  int speedPWM;   // -255 (Mundur) s/d 255 (Maju), 0 (Stop)
-  int steerAngle; // 0 - 180
+  int speedPWM;   
+  int steerAngle; 
   bool isBluetooth; 
 };
 
@@ -59,15 +53,13 @@ float sharedVoltage = 0.0;
 int sharedSpeed = 0;
 int sharedAngle = 90;
 
-// ==========================================
-// 4. FUNGSI & CALLBACK MQTT
-// ==========================================
+
 void callback(char* topic, byte* payload, unsigned int length) {
   String message;
   for (int i = 0; i < length; i++) message += (char)payload[i];
 
   CarState mqttData;
-  mqttData.isBluetooth = false; // Tandai ini dari Web/WiFi
+  mqttData.isBluetooth = false; 
   mqttData.speedPWM = sharedSpeed; 
   mqttData.steerAngle = sharedAngle;
 
@@ -88,11 +80,6 @@ void reconnectMQTT() {
   }
 }
 
-// ==========================================
-// 5. TASK DEFINITIONS (FreeRTOS)
-// ==========================================
-
-// --- TASK 1: INPUT BLUETOOTH (DABBLE GAMEPAD) ---
 void TaskInputBT(void *pvParameters) {
   CarState btData;
   btData.isBluetooth = true;
@@ -100,7 +87,6 @@ void TaskInputBT(void *pvParameters) {
   for (;;) {
     Dabble.processInput(); 
     
-    // --- LOGIKA KONTROL DABBLE ---
     int targetSpeed = 0;
     
     // Gas & Rem
@@ -225,7 +211,7 @@ void TaskPower(void *pvParameters) {
 
 void setup() {
   Serial.begin(115200);
-  Dabble.begin("ESP32_IoTFinpro"); // Nama Bluetooth
+  Dabble.begin("ESP32_IoTFinpro"); 
   
   dataMutex = xSemaphoreCreateMutex();
   commandQueue = xQueueCreate(1, sizeof(CarState));
