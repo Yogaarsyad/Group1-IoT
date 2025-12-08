@@ -1,5 +1,5 @@
 #define CUSTOM_SETTINGS
-#define INCLUDE_GAMEPAD_MODULE 
+#define INCLUDE_GAMEPAD_MODULE
 #include <DabbleESP32.h>
 #include <ESP32Servo.h>
 #include <WiFi.h>
@@ -10,33 +10,36 @@
 #include "freertos/semphr.h"
 #include "freertos/timers.h"
 
-
-const char* ssid = "iPhone";             
-const char* password = "11111111";       
+// ==========================================
+// 1. KONFIGURASI WIFI & MQTT (SESUAI REQUEST)
+// ==========================================
+const char* ssid = "IoT-finpro";         // <--- SUDAH DISESUAIKAN
+const char* password = "12345678";       // <--- SUDAH DISESUAIKAN
 const char* mqtt_server = "broker.hivemq.com"; 
 const int mqtt_port = 1883;
 
-// Topik MQTT (Harus sama dengan Web Dashboard)
+// Topik MQTT (Sama dengan Dashboard Web)
 const char* topic_volt = "ui/iotfinpro/telemetry/voltage";
 const char* topic_speed = "ui/iotfinpro/telemetry/speed";     
 const char* topic_angle = "ui/iotfinpro/telemetry/steering";  
 const char* topic_cmd_speed = "ui/iotfinpro/control/speed";
 const char* topic_cmd_steer = "ui/iotfinpro/control/steer";
 
-
+// ==========================================
+// 2. PIN HARDWARE
+// ==========================================
 #define IN1 25
 #define IN2 26
 #define SERVO_PIN 15
-#define TRIG_PIN 5
-#define ECHO_PIN 18
 #define BATTERY_PIN 34  
 
-
+// ==========================================
+// 3. OBJEK & DATA
+// ==========================================
 WiFiClient espClient;
 PubSubClient client(espClient);
 Servo steeringServo;
 
-// Paket Data Kontrol Internal
 struct CarState {
   int speedPWM;   
   int steerAngle; 
@@ -53,15 +56,32 @@ float sharedVoltage = 0.0;
 int sharedSpeed = 0;
 int sharedAngle = 90;
 
-
+// ==========================================
+// 4. FUNGSI MQTT (DENGAN LOG PENGUJIAN)
+// ==========================================
 void callback(char* topic, byte* payload, unsigned int length) {
   String message;
   for (int i = 0; i < length; i++) message += (char)payload[i];
 
+  // --- [LOG UNTUK TABEL NO. 4: MQTT REMOTE CONTROL] ---
+  Serial.print("[PENGUJIAN 4 - MQTT RC] Perintah Masuk Topik: ");
+  Serial.print(topic);
+  Serial.print(" | Pesan: ");
+  Serial.print(message);
+  Serial.print(" | Waktu: ");
+  Serial.print(millis());
+  Serial.println(" ms");
+  // ----------------------------------------------------
+
   CarState mqttData;
-  mqttData.isBluetooth = false; 
-  mqttData.speedPWM = sharedSpeed; 
-  mqttData.steerAngle = sharedAngle;
+  mqttData.isBluetooth = false;
+  
+  // Ambil state terakhir agar tidak reset
+  if (xSemaphoreTake(dataMutex, (TickType_t) 10) == pdTRUE) {
+      mqttData.speedPWM = sharedSpeed;
+      mqttData.steerAngle = sharedAngle;
+      xSemaphoreGive(dataMutex);
+  }
 
   if (String(topic) == topic_cmd_speed) mqttData.speedPWM = message.toInt();
   else if (String(topic) == topic_cmd_steer) mqttData.steerAngle = message.toInt();
@@ -80,51 +100,73 @@ void reconnectMQTT() {
   }
 }
 
+// ==========================================
+// 5. TASK DEFINITIONS
+// ==========================================
+
+// --- TASK 1: INPUT BLUETOOTH (STEERING HALUS + LOG) ---
 void TaskInputBT(void *pvParameters) {
   CarState btData;
   btData.isBluetooth = true;
+  
+  // Variabel untuk Steering Halus
+  static int currentAngle = 90; 
+  int step = 3; // Kecepatan belok (semakin kecil = semakin halus)
 
   for (;;) {
     Dabble.processInput(); 
     
+    // --- LOGIKA GAS ---
     int targetSpeed = 0;
-    
-    // Gas & Rem
     if (GamePad.isCrossPressed()) {
-        targetSpeed = 255;       // X = Maju Full
+        targetSpeed = 255; 
+        Serial.println("[PENGUJIAN 1 - MOTOR] Gas Full (X) -> PWM: 255");
     } 
     else if (GamePad.isSquarePressed()) {
-        targetSpeed = 150;       // Kotak = Maju Santai
+        targetSpeed = 150; 
+        Serial.println("[PENGUJIAN 1 - MOTOR] Gas Santai (Kotak) -> PWM: 150");
     } 
     else if (GamePad.isTrianglePressed()) {
-        targetSpeed = -200;      // Segitiga = Mundur
+        targetSpeed = -200; 
+        Serial.println("[PENGUJIAN 1 - MOTOR] Mundur (Segitiga) -> PWM: -200");
     }
     else {
-        targetSpeed = 0;         // Lepas = Stop
+        targetSpeed = 0; 
     }
 
-    // Setir
-    int targetAngle = 90; 
+    // --- LOGIKA SETIR HALUS (SMOOTH STEERING) ---
+    bool steeringActive = false;
     
     if (GamePad.isLeftPressed()) {
-        targetAngle = 50;        // Kiri
+        currentAngle -= step; 
+        if (currentAngle < 50) currentAngle = 50; 
+        steeringActive = true;
     } 
     else if (GamePad.isRightPressed()) {
-        targetAngle = 130;       // Kanan
+        currentAngle += step; 
+        if (currentAngle > 130) currentAngle = 130; 
+        steeringActive = true;
+    } 
+    else {
+        // Auto Center (Kembali ke tengah pelan-pelan)
+        if (currentAngle < 90) currentAngle += step;
+        else if (currentAngle > 90) currentAngle -= step;
     }
 
-    // Kirim data jika ada tombol ditekan
-    if (targetSpeed != 0 || targetAngle != 90 || GamePad.isStartPressed()) { 
+    // LOG KHUSUS PENGUJIAN 2 
+    static int lastReportedAngle = 90;
+    if (abs(currentAngle - lastReportedAngle) > 5 && steeringActive) {
+        Serial.print("[PENGUJIAN 2 - STEERING] Servo Bergerak Halus ke: ");
+        Serial.println(currentAngle);
+        lastReportedAngle = currentAngle;
+    }
+
+    // Kirim Data
+    if (targetSpeed != 0 || steeringActive || GamePad.isStartPressed() || currentAngle != 90) { 
         btData.speedPWM = targetSpeed;
-        btData.steerAngle = targetAngle;
+        btData.steerAngle = currentAngle;
         xQueueOverwrite(commandQueue, &btData);
         lastActivityTime = millis();
-    }
-    // Jika lepas semua tombol, kirim STOP sekali saja
-    else if (sharedSpeed != 0 || sharedAngle != 90) {
-        btData.speedPWM = 0;
-        btData.steerAngle = 90;
-        xQueueOverwrite(commandQueue, &btData);
     }
     
     vTaskDelay(20 / portTICK_PERIOD_MS); 
@@ -142,13 +184,13 @@ void TaskActuator(void *pvParameters) {
     if (xQueuePeek(commandQueue, &currentCmd, 0) == pdTRUE) {
       int pwmVal = abs(currentCmd.speedPWM);
       
-      if (currentCmd.speedPWM > 0) { // MAJU
+      if (currentCmd.speedPWM > 0) { 
         analogWrite(IN1, pwmVal); analogWrite(IN2, 0);
       } 
-      else if (currentCmd.speedPWM < 0) { // MUNDUR
+      else if (currentCmd.speedPWM < 0) { 
         analogWrite(IN1, 0); analogWrite(IN2, pwmVal);
       } 
-      else { // STOP
+      else { 
         analogWrite(IN1, 0); analogWrite(IN2, 0);
       }
       steeringServo.write(currentCmd.steerAngle);
@@ -163,9 +205,8 @@ void TaskActuator(void *pvParameters) {
   }
 }
 
-// --- TASK 3: TELEMETRY (WiFi) ---
+// --- TASK 3: TELEMETRY (WiFi + LOG) ---
 void TaskTelemetry(void *pvParameters) {
-  // Hubungkan WiFi dengan parameter baru
   WiFi.begin(ssid, password);
   client.setServer(mqtt_server, mqtt_port);
   client.setCallback(callback);
@@ -176,17 +217,20 @@ void TaskTelemetry(void *pvParameters) {
         client.loop(); 
 
         static unsigned long lastPub = 0;
-        if (millis() - lastPub > 500) { 
+        if (millis() - lastPub > 2000) { 
             lastPub = millis();
-            float voltLog; int speedLog; int angleLog;
-
+            float voltLog; 
             if (xSemaphoreTake(dataMutex, (TickType_t) 50) == pdTRUE) {
-                voltLog = sharedVoltage; speedLog = sharedSpeed; angleLog = sharedAngle;
+                voltLog = sharedVoltage; 
                 xSemaphoreGive(dataMutex);
             }
             client.publish(topic_volt, String(voltLog).c_str());
-            client.publish(topic_speed, String(speedLog).c_str());
-            client.publish(topic_angle, String(angleLog).c_str());
+            
+            // LOG UNTUK TABEL NO. 3
+            Serial.print("[PENGUJIAN 3 - MQTT TELEMETRY] Kirim Data Voltage: ");
+            Serial.print(voltLog);
+            Serial.print(" | Time: ");
+            Serial.println(millis());
         }
     }
     vTaskDelay(50 / portTICK_PERIOD_MS); 
@@ -200,6 +244,15 @@ void batteryCheckCallback(TimerHandle_t xTimer) {
   if (xSemaphoreTake(dataMutex, (TickType_t) 10) == pdTRUE) {
     sharedVoltage = voltage; xSemaphoreGive(dataMutex);
   }
+  
+  static int count = 0;
+  if(++count > 5) {
+    // LOG UNTUK TABEL NO. 5
+    Serial.print("[PENGUJIAN 5 - POWER] Voltase Baterai: ");
+    Serial.print(voltage);
+    Serial.println(" V");
+    count = 0;
+  }
 }
 
 void TaskPower(void *pvParameters) {
@@ -211,6 +264,7 @@ void TaskPower(void *pvParameters) {
 
 void setup() {
   Serial.begin(115200);
+  Serial.println("=== SISTEM SIAP UJI COBA ===");
   Dabble.begin("ESP32_IoTFinpro"); 
   
   dataMutex = xSemaphoreCreateMutex();
