@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>weRace - ESP32 RC Dashboard</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+    <style>
+        /* --- 1. GLOBAL STYLES --- */
+        :root {
+            --bg-color: #e8e8e8;
+            --bg-gradient: linear-gradient(135deg, #4d5fd1 0%, #2a2a2a 50%, #f46e5b 100%);
+            --card-bg: #ffffff;
+            --royal-blue: #4d5fd1;
+            --dark-black: #2a2a2a;
+            --bright-red: #f46e5b;
+            --light-gray: #e8e8e8;
+            --vibrant-orange: #f59d56;
+            --text-main: #2a2a2a;
+            --text-light: #ffffff;
+            --text-muted: #6b6b6b;
+            --shadow-sm: 0 2px 4px rgba(0,0,0,0.08);
+            --shadow-md: 0 4px 12px rgba(0,0,0,0.12);
+            --shadow-lg: 0 8px 24px rgba(0,0,0,0.15);
+        }
+        
+        @keyframes gradientShift {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+        
+        @keyframes fadeInUp {
+            from {
+                opacity: 0;
+                transform: translateY(20px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.6; }
+        }
+        
+        @keyframes slideIn {
+            from {
+                transform: translateX(-100%);
+                opacity: 0;
+            }
+            to {
+                transform: translateX(0);
+                opacity: 1;
+            }
+        }
+        
+        body {
+            font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+            background: var(--light-gray);
+            color: var(--text-main);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            position: relative;
+        }
+        
+        body::before {
+            content: '';
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: 
+                radial-gradient(circle at 20% 50%, rgba(245, 157, 86, 0.1) 0%, transparent 50%),
+                radial-gradient(circle at 80% 80%, rgba(77, 95, 209, 0.1) 0%, transparent 50%);
+            pointer-events: none;
+            z-index: 0;
+        }
+        
+        * {
+            position: relative;
+            z-index: 1;
+        }
+
+        /* --- 2. HEADER & STATUS --- */
+        header {
+            text-align: center;
+            margin-bottom: 30px;
+            width: 100%;
+            max-width: 900px;
+            animation: fadeInUp 0.8s ease-out;
+        }
+        
+        .logo-container {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 15px;
+            margin-bottom: 10px;
+        }
+        
+        .logo-icon {
+            font-size: 3rem;
+            animation: pulse 2s ease-in-out infinite;
+        }
+        
+        h1 {
+            margin: 0;
+            font-size: 2.5rem;
+            font-weight: 900;
+            letter-spacing: 2px;
+            color: var(--royal-blue);
+            text-transform: uppercase;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.1);
+            display: flex;
+            align-items: baseline;
+            justify-content: center;
+            gap: 2px;
+        }
+        
+        h1 .we {
+            font-size: 1.5rem;
+            font-weight: 700;
+        }
+        
+        h1 .race {
+            font-size: 2.5rem;
+            font-weight: 900;
+        }
+        
+        .subtitle {
+            font-size: 0.9rem;
+            color: var(--dark-black);
+            margin-top: 5px;
+            font-weight: 600;
+            letter-spacing: 1px;
+        }
+        
+        .description {
+            max-width: 600px;
+            margin: 15px auto 0;
+            font-size: 0.85rem;
+            line-height: 1.6;
+            color: var(--text-muted);
+            text-align: center;
+            padding: 0 20px;
+        }
+        
+        .status-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 15px;
+            padding: 10px 20px;
+            border-radius: 30px;
+            font-size: 0.9rem;
+            font-weight: 700;
+            background: rgba(244, 110, 91, 0.2);
+            color: var(--bright-red);
+            border: 2px solid var(--bright-red);
+            transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+            backdrop-filter: blur(10px);
+            box-shadow: var(--shadow-md);
+        }
+        
+        .status-badge::before {
+            content: '●';
+            font-size: 1.2rem;
+            animation: pulse 1.5s ease-in-out infinite;
+        }
+        
+        .status-badge.connected {
+            background: rgba(77, 95, 209, 0.2);
+            color: var(--royal-blue);
+            border-color: var(--royal-blue);
+            transform: scale(1.05);
+        }
+
+        /* --- 3. DASHBOARD GRID --- */
+        .grid-container {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 20px;
+            width: 100%;
+            max-width: 900px;
+            margin-bottom: 20px;
+            animation: fadeInUp 1s ease-out 0.2s backwards;
+        }
+        
+        .card {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(20px);
+            border-radius: 24px;
+            padding: 25px;
+            box-shadow: var(--shadow-lg);
+            text-align: center;
+            border: 1px solid rgba(255, 255, 255, 0.5);
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            position: relative;
+            overflow: hidden;
+        }
+        
+        .card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 4px;
+            background: var(--vibrant-orange);
+            transform: scaleX(0);
+            transition: transform 0.3s ease;
+        }
+        
+        .card:hover {
+            transform: translateY(-5px) scale(1.02);
+            box-shadow: 0 12px 32px rgba(0,0,0,0.2);
+        }
+        
+        .card:hover::before {
+            transform: scaleX(1);
+        }
+        
+        .card-full {
+            grid-column: span 2;
+        }
+        
+        .card-label {
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            color: var(--text-muted);
+            margin-bottom: 8px;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+        
+        .card-label::before {
+            content: '';
+            width: 8px;
+            height: 8px;
+            background: var(--vibrant-orange);
+            border-radius: 50%;
+            display: inline-block;
+        }
+        
+        .card-value {
+            font-size: 2.5rem;
+            font-weight: 900;
+            color: var(--royal-blue);
+            transition: all 0.3s ease;
+        }
+        
+        .unit {
+            font-size: 0.85rem;
+            color: var(--text-muted);
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        /* --- 4. BATTERY BAR --- */
+        .battery-container {
+            width: 100%;
+            height: 12px;
+            background: rgba(0, 0, 0, 0.1);
+            border-radius: 20px;
+            margin-top: 15px;
+            overflow: hidden;
+            border: 2px solid rgba(0, 0, 0, 0.1);
+            position: relative;
+        }
+        
+        .battery-container::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.3), transparent);
+            animation: shimmer 2s infinite;
+        }
+        
+        @keyframes shimmer {
+            0% { transform: translateX(-100%); }
+            100% { transform: translateX(100%); }
+        }
+        
+        .battery-fill {
+            height: 100%;
+            width: 0%;
+            background: var(--bright-red);
+            transition: width 0.8s cubic-bezier(0.4, 0, 0.2, 1), background 0.5s ease;
+            border-radius: 20px;
+            position: relative;
+            box-shadow: 0 0 10px rgba(245, 157, 86, 0.5);
+        }
+        
+        .battery-fill::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 50%;
+            background: linear-gradient(180deg, rgba(255,255,255,0.3), transparent);
+            border-radius: 20px 20px 0 0;
+        }
+
+        /* --- 5. SLIDER CONTROLS (Custom UI) --- */
+        .control-group {
+            margin-top: 25px;
+        }
+        
+        .control-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+            font-size: 0.9rem;
+            font-weight: 700;
+            color: var(--text-main);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        
+        .control-header span:first-child,
+        .control-header span:last-child {
+            color: var(--text-muted);
+            font-size: 0.8rem;
+        }
+        
+        .control-header span:nth-child(2) {
+            font-size: 1.3rem;
+            color: var(--royal-blue);
+            font-weight: 900;
+            min-width: 60px;
+            text-align: center;
+        }
+        
+        /* Styling Slider agar enak di HP */
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            background: transparent;
+            height: 50px;
+            margin: 0;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+        
+        /* Track (Garis) */
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 10px;
+            background: rgba(0, 0, 0, 0.1);
+            border-radius: 10px;
+            border: 2px solid rgba(0, 0, 0, 0.15);
+            box-shadow: inset 0 1px 3px rgba(0,0,0,0.1);
+        }
+        
+        /* Thumb (Tombol Geser) */
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 32px;
+            width: 32px;
+            border-radius: 50%;
+            background: var(--vibrant-orange);
+            margin-top: -13px;
+            box-shadow: 0 4px 12px rgba(245, 157, 86, 0.4), 0 0 0 4px rgba(255, 255, 255, 0.8);
+            border: 3px solid white;
+            cursor: grab;
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        
+        /* Hover State */
+        input[type=range]:hover::-webkit-slider-thumb {
+            transform: scale(1.15);
+            box-shadow: 0 6px 16px rgba(245, 157, 86, 0.5), 0 0 0 6px rgba(255, 255, 255, 0.9);
+        }
+        
+        /* Active State */
+        input[type=range]:active::-webkit-slider-thumb {
+            transform: scale(1.25);
+            cursor: grabbing;
+            box-shadow: 0 8px 20px rgba(77, 95, 209, 0.6), 0 0 0 8px rgba(255, 255, 255, 1);
+        }
+        
+        /* Emergency Stop Button */
+        .emergency-stop {
+            margin-top: 25px;
+            padding: 15px 40px;
+            background: var(--bright-red);
+            color: white;
+            border: none;
+            border-radius: 50px;
+            font-size: 1.1rem;
+            font-weight: 900;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            cursor: pointer;
+            box-shadow: var(--shadow-md);
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            width: 100%;
+        }
+        
+        .emergency-stop:hover {
+            transform: scale(1.05);
+            box-shadow: 0 8px 24px rgba(244, 110, 91, 0.4);
+        }
+        
+        .emergency-stop:active {
+            transform: scale(0.98);
+        }
+        
+        .emergency-stop::before {
+            content: '⚠';
+            font-size: 1.5rem;
+            animation: pulse 1s ease-in-out infinite;
+        }
+        
+        /* Speedometer Gauge */
+        .gauge-container {
+            position: relative;
+            width: 200px;
+            height: 200px;
+            margin: 20px auto;
+        }
+        
+        .gauge-circle {
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            background: var(--vibrant-orange);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: var(--shadow-lg);
+            position: relative;
+        }
+        
+        .gauge-inner {
+            width: 85%;
+            height: 85%;
+            border-radius: 50%;
+            background: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+        }
+        
+        .gauge-value {
+            font-size: 3rem;
+            font-weight: 900;
+            color: var(--dark-black);
+        }
+        
+        .gauge-label {
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            font-weight: 700;
+            letter-spacing: 2px;
+        }
+        
+        /* --- 6. RESPONSIVE DESIGN --- */
+        @media (max-width: 768px) {
+            body {
+                padding: 15px;
+            }
+            
+            h1 {
+                font-size: 2rem;
+            }
+            
+            .logo-icon {
+                font-size: 2.5rem;
+            }
+            
+            .subtitle {
+                font-size: 0.8rem;
+            }
+            
+            .grid-container {
+                grid-template-columns: 1fr;
+                gap: 15px;
+                max-width: 100%;
+            }
+            
+            .card-full {
+                grid-column: span 1;
+            }
+            
+            .card {
+                padding: 20px;
+            }
+            
+            .card-value {
+                font-size: 2rem;
+            }
+            
+            .gauge-container {
+                width: 150px !important;
+                height: 150px !important;
+            }
+            
+            .gauge-value {
+                font-size: 2.5rem !important;
+            }
+            
+            .control-header {
+                font-size: 0.85rem;
+            }
+            
+            .control-header span:nth-child(2) {
+                font-size: 1.1rem;
+            }
+            
+            .emergency-stop {
+                padding: 12px 30px;
+                font-size: 1rem;
+            }
+        }
+        
+        @media (max-width: 480px) {
+            h1 {
+                font-size: 1.5rem;
+            }
+            
+            .card {
+                padding: 15px;
+            }
+            
+            .card-value {
+                font-size: 1.8rem;
+            }
+            
+            .gauge-container {
+                width: 120px !important;
+                height: 120px !important;
+            }
+            
+            .gauge-value {
+                font-size: 2rem !important;
+            }
+            
+            .gauge-label {
+                font-size: 0.7rem;
+            }
+        }
+        
+        /* Touch device optimizations */
+        @media (hover: none) and (pointer: coarse) {
+            .card:hover {
+                transform: none;
+            }
+            
+            .card:active {
+                transform: scale(0.98);
+            }
+            
+            input[type=range] {
+                height: 60px;
+            }
+            
+            input[type=range]::-webkit-slider-thumb {
+                height: 36px;
+                width: 36px;
+            }
+        }
+
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="logo-container">
+            <div class="logo-icon">🏎️</div>
+        </div>
+        <h1><span class="we">we</span><span class="race">Race</span></h1>
+        <div class="subtitle">Control Your Speed, Own The Track</div>
+        <p class="description">
+            An ESP32-powered RC car with real-time wireless control via MQTT. 
+            Experience seamless motor control for forward-reverse movement and precise servo steering, 
+            all managed through efficient task scheduling and power management for optimal performance.
+        </p>
+        <div id="statusBadge" class="status-badge">Connecting...</div>
+    </header>
+
+    <div class="grid-container">
+        <div class="card card-full">
+            <div class="card-label">⚡ Battery Voltage</div>
+            <div class="card-value"><span id="valVolt">0.00</span> <span class="unit">V</span></div>
+            <div class="battery-container">
+                <div id="barVolt" class="battery-fill"></div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="gauge-container" style="width: 120px; height: 120px;">
+                <div class="gauge-circle">
+                    <div class="gauge-inner">
+                        <div class="gauge-value" id="valSpeed">0</div>
+                        <div class="gauge-label">Speed</div>
+                    </div>
+                </div>
+            </div>
+            <div class="unit" style="margin-top: 10px;">PWM Value</div>
+        </div>
+
+        <div class="card">
+            <div class="gauge-container" style="width: 120px; height: 120px;">
+                <div class="gauge-circle">
+                    <div class="gauge-inner">
+                        <div class="gauge-value" id="valAngle">90</div>
+                        <div class="gauge-label">Steer</div>
+                    </div>
+                </div>
+            </div>
+            <div class="unit" style="margin-top: 10px;">Servo Angle</div>
+        </div>
+    </div>
+
+    <div class="card card-full" style="width: 100%; max-width: 900px; box-sizing: border-box;">
+        <div class="card-label" style="margin-bottom: 20px; font-size: 1rem;">🎮 Remote Controller</div>
+
+        <div class="control-group">
+            <div class="control-header">
+                <span>⬅️ Mundur</span>
+                <span id="dispSpeed">0</span>
+                <span>Maju ➡️</span>
+            </div>
+            <input type="range" id="sliderSpeed" min="-255" max="255" value="0" oninput="sendSpeed(this.value)">
+        </div>
+
+        <div class="control-group">
+            <div class="control-header">
+                <span>⬅️ Kiri</span>
+                <span id="dispSteer">90</span>
+                <span>Kanan ➡️</span>
+            </div>
+            <input type="range" id="sliderSteer" min="50" max="130" value="90" oninput="sendSteer(this.value)">
+        </div>
+
+        <button class="emergency-stop" onclick="emergencyStop()">
+            Emergency Stop
+        </button>
+    </div>
+
+    <script>
+        // --- KONFIGURASI MQTT (VERCEL READY) ---
+        const broker = "broker.hivemq.com";
+        const port = 8884; // Secure Port
+        const clientID = "WebUser_" + parseInt(Math.random() * 10000);
+        
+        // Topik
+        const topic_rx_volt  = "ui/iotfinpro/telemetry/voltage";
+        const topic_rx_speed = "ui/iotfinpro/telemetry/speed";
+        const topic_rx_angle = "ui/iotfinpro/telemetry/steering";
+        
+        const topic_tx_speed = "ui/iotfinpro/control/speed";
+        const topic_tx_steer = "ui/iotfinpro/control/steer";
+
+        const client = new Paho.MQTT.Client(broker, port, clientID);
+        
+        client.onConnectionLost = onConnectionLost;
+        client.onMessageArrived = onMessageArrived;
+
+        // Connect
+        console.log("Connecting...");
+        client.connect({onSuccess:onConnect, useSSL:true});
+
+        function onConnect() {
+            console.log("Connected!");
+            const badge = document.getElementById("statusBadge");
+            badge.innerText = "● SYSTEM ONLINE";
+            badge.classList.add("connected");
+            
+            // Subscribe
+            client.subscribe("ui/iotfinpro/telemetry/#");
+        }
+
+        function onConnectionLost(responseObject) {
+            console.log("Lost: " + responseObject.errorMessage);
+            const badge = document.getElementById("statusBadge");
+            badge.innerText = "● DISCONNECTED";
+            badge.classList.remove("connected");
+        }
+
+        function onMessageArrived(message) {
+            const topic = message.destinationName;
+            const payload = message.payloadString;
+
+            if (topic === topic_rx_volt) {
+                let v = parseFloat(payload);
+                document.getElementById("valVolt").innerText = v.toFixed(2);
+                
+                // Logic Warna Baterai
+                let percent = ((v - 6.0) / (8.4 - 6.0)) * 100;
+                if(percent < 0) percent = 0; if(percent > 100) percent = 100;
+                
+                const bar = document.getElementById("barVolt");
+                bar.style.width = percent + "%";
+                
+                if(v < 6.8) bar.style.background = "#f46e5b"; // Merah (Bright Red)
+                else if(v < 7.4) bar.style.background = "#f59d56"; // Orange (Vibrant Orange)
+                else bar.style.background = "#4d5fd1"; // Biru (Royal Blue)
+            }
+            else if (topic === topic_rx_speed) {
+                document.getElementById("valSpeed").innerText = payload;
+            }
+            else if (topic === topic_rx_angle) {
+                document.getElementById("valAngle").innerText = payload;
+            }
+        }
+
+        // Logic Pengirim (Publisher).
+        function sendSpeed(val) {
+            document.getElementById("dispSpeed").innerText = val;
+            let message = new Paho.MQTT.Message(val);
+            message.destinationName = topic_tx_speed;
+            client.send(message);
+            
+            // Add smooth animation effect
+            const speedDisplay = document.getElementById("dispSpeed");
+            speedDisplay.style.transform = "scale(1.2)";
+            setTimeout(() => {
+                speedDisplay.style.transform = "scale(1)";
+            }, 200);
+        }
+
+        function sendSteer(val) {
+            document.getElementById("dispSteer").innerText = val;
+            let message = new Paho.MQTT.Message(val);
+            message.destinationName = topic_tx_steer;
+            client.send(message);
+            
+            // Add smooth animation effect
+            const steerDisplay = document.getElementById("dispSteer");
+            steerDisplay.style.transform = "scale(1.2)";
+            setTimeout(() => {
+                steerDisplay.style.transform = "scale(1)";
+            }, 200);
+        }
+        
+        // Emergency Stop Function
+        function emergencyStop() {
+            // Stop motor (speed = 0)
+            document.getElementById("sliderSpeed").value = 0;
+            sendSpeed("0");
+            
+            // Center steering (angle = 90)
+            document.getElementById("sliderSteer").value = 90;
+            sendSteer("90");
+            
+            // Visual feedback
+            const btn = document.querySelector(".emergency-stop");
+            btn.style.transform = "scale(0.95)";
+            btn.innerHTML = "⚠️ STOPPED!";
+            
+            setTimeout(() => {
+                btn.style.transform = "scale(1)";
+                btn.innerHTML = "⚠️ Emergency Stop";
+            }, 1000);
+            
+            console.log("Emergency Stop Activated!");
+        }
+        
+        // Add smooth transition for value updates
+        const style = document.createElement('style');
+        style.textContent = `
+            #dispSpeed, #dispSteer {
+                transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            }
+            #valVolt, #valSpeed, #valAngle {
+                transition: all 0.3s ease;
+            }
+        `;
+        document.head.appendChild(style);
+    </script>
+</body>
+</html>
